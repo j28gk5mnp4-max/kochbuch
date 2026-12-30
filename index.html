@@ -79,6 +79,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 #category-dialog .category-actions .action { font: bold 1.2rem Georgia, serif; border-width: 2px; padding: .65rem; border-radius: .9rem; }
 #category-dialog .category-actions .cancel { border-color: #97714c; color: var(--ink); }
 #category-dialog button:disabled { opacity: .65; cursor: default; }
+#category-dialog .delete-category, #category-delete-dialog .delete-category { color: #ffb1a3; border-color: #9c5548; background: #291a17; }
+#category-dialog .delete-category[hidden] { display: none; }
+#category-delete-dialog { width: min(28rem, calc(100% - 2.5rem)); padding: clamp(1.05rem, 5vw, 2rem); background: linear-gradient(135deg,#2c2118,#1a1510); border: 1.5px solid #97714c; border-radius: 1.4rem; }
+#category-delete-dialog p { line-height: 1.45; overflow-wrap: anywhere; }
+#category-delete-dialog .category-actions { display: grid; gap: .7rem; margin-top: 1.25rem; }
+#category-delete-dialog .category-actions .action { width: 100%; }
+#category-move-label[hidden] { display: none; }
 .action { border: 1px solid var(--gold); color: var(--gold-light); background: #211b13; border-radius: .75rem; padding: .75rem 1rem; }
 .action:hover { background: #38291a; }
 .wide { display: block; width: 100%; margin-top: 1rem; }
@@ -147,6 +154,22 @@ a { color: var(--gold-light); }
     <div class="category-actions">
       <button class="action" type="submit" value="save">Speichern</button>
       <button class="action cancel" type="submit" value="cancel" formnovalidate>Abbrechen</button>
+      <button id="category-delete-button" class="action delete-category" type="button" hidden>Kategorie löschen</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="category-delete-dialog" aria-labelledby="category-delete-heading">
+  <form id="category-delete-form" method="dialog">
+    <h2 id="category-delete-heading">Kategorie löschen?</h2>
+    <p id="category-delete-message"></p>
+    <label id="category-move-label" hidden>Rezepte verschieben nach
+      <select id="category-move-target" class="field" disabled></select>
+    </label>
+    <p id="category-delete-status" class="message" role="status"></p>
+    <div class="category-actions">
+      <button class="action delete-category" type="submit" value="delete">Kategorie löschen</button>
+      <button class="action" type="submit" value="cancel" formnovalidate>Abbrechen</button>
     </div>
   </form>
 </dialog>
@@ -200,6 +223,13 @@ const categoryPreview = document.querySelector('#category-preview');
 const categoryPhotoLabel = document.querySelector('#category-photo-label');
 const categoryStatus = document.querySelector('#category-status');
 const categoryForm = document.querySelector('#category-form');
+const categoryDeleteButton = document.querySelector('#category-delete-button');
+const categoryDeleteDialog = document.querySelector('#category-delete-dialog');
+const categoryDeleteForm = document.querySelector('#category-delete-form');
+const categoryDeleteMessage = document.querySelector('#category-delete-message');
+const categoryMoveLabel = document.querySelector('#category-move-label');
+const categoryMoveTarget = document.querySelector('#category-move-target');
+const categoryDeleteStatus = document.querySelector('#category-delete-status');
 let categorySession = null;
 let categoryPreviewUrl = null;
 function clearCategoryPreview() {
@@ -489,6 +519,7 @@ function openCategoryDialog(category = null) {
   categoryInput.value = category?.title ?? '';
   categoryInput.setCustomValidity('');
   document.querySelector('#category-heading').textContent = category ? 'Kategorie bearbeiten' : 'Kategorie hinzufügen';
+  categoryDeleteButton.hidden = !category || !data.customCategories.some(c => c.id === category.id) || categories.some(c => c.id === category.id);
   categoryDialog.returnValue = '';
   categoryDialog.showModal();
   document.querySelector('#category-heading').focus();
@@ -496,6 +527,72 @@ function openCategoryDialog(category = null) {
     if (categorySession === session && !session.file && blob) showCategoryPreview(blob);
   }).catch(() => {});
 }
+// Nur eigene Kategorien dürfen gelöscht werden. Enthaltene Rezepte werden verschoben.
+function deleteCustomCategory(id, targetId = '') {
+  const category = data.customCategories.find(c => c.id === id);
+  if (!category || categories.some(c => c.id === id)) return { ok: false, message: 'Diese Kategorie ist geschützt.' };
+  const contained = orderedRecipes(id);
+  const target = allCategories().find(c => c.id === targetId && c.id !== id);
+  if (contained.length && !target) return { ok: false, message: 'Bitte wähle eine Zielkategorie für deine Rezepte.' };
+  const customCategories = data.customCategories.filter(c => c.id !== id);
+  const categoryOrder = data.categoryOrder.filter(categoryId => categoryId !== id);
+  const recipeOrders = { ...data.recipeOrders };
+  delete recipeOrders[id];
+  let recipes = data.recipes;
+  if (contained.length) {
+    const movedIds = new Set(contained.map(recipe => recipe.id));
+    recipes = data.recipes.map(recipe => movedIds.has(recipe.id) ? { ...recipe, category: target.id } : recipe);
+    recipeOrders[target.id] = [...orderedRecipes(target.id).map(recipe => recipe.id), ...contained.map(recipe => recipe.id)];
+  }
+  if (!save({ ...data, customCategories, categoryOrder, recipeOrders, recipes })) return { ok: false, message: 'Die Kategorie konnte nicht gelöscht werden. Bitte versuche es erneut.' };
+  if (category.imageId && !customCategories.some(c => c.imageId === category.imageId) && !recipes.some(r => r.imageId === category.imageId)) removeImage(category.imageId).catch(() => {});
+  return { ok: true };
+}
+
+categoryDeleteButton.addEventListener('click', () => {
+  const session = categorySession;
+  if (!session?.category || session.busy || session.selecting) return;
+  const category = data.customCategories.find(c => c.id === session.category.id);
+  if (!category || categories.some(c => c.id === category.id)) return;
+  const count = orderedRecipes(category.id).length;
+  categoryDeleteMessage.textContent = count
+    ? 'Die Kategorie „' + category.title + '“ enthält ' + count + (count === 1 ? ' Rezept. Wähle eine andere Kategorie dafür aus.' : ' Rezepte. Wähle eine andere Kategorie dafür aus.') + ' Deine Rezepte bleiben erhalten.'
+    : 'Möchtest du die Kategorie „' + category.title + '“ wirklich löschen?';
+  categoryDeleteStatus.textContent = '';
+  categoryMoveTarget.replaceChildren();
+  categoryMoveLabel.hidden = !count;
+  categoryMoveTarget.disabled = !count;
+  categoryMoveTarget.required = !!count;
+  if (count) {
+    const placeholder = el('option', '', 'Bitte auswählen');
+    placeholder.value = '';
+    placeholder.disabled = true;
+    placeholder.selected = true;
+    categoryMoveTarget.append(placeholder);
+    for (const target of allCategories().filter(c => c.id !== category.id)) {
+      const option = el('option', '', target.title);
+      option.value = target.id;
+      categoryMoveTarget.append(option);
+    }
+  }
+  categoryDeleteDialog.returnValue = '';
+  categoryDeleteDialog.showModal();
+});
+
+categoryDeleteForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (event.submitter?.value === 'cancel') { categoryDeleteDialog.close('cancel'); return; }
+  const session = categorySession;
+  if (!session?.category || session.busy || session.selecting) return;
+  const outcome = deleteCustomCategory(session.category.id, categoryMoveTarget.disabled ? '' : categoryMoveTarget.value);
+  if (!outcome.ok) { categoryDeleteStatus.textContent = outcome.message; return; }
+  categoryDeleteDialog.close('delete');
+  categoryDialog.close('delete');
+  searchCategory = '';
+  searchQuery = '';
+  if (location.hash.slice(1)) go(); else render();
+});
+
 categoryInput.addEventListener('input', () => categoryInput.setCustomValidity(''));
 categoryPhotoButton.addEventListener('click', () => {
   if (!categorySession || categorySession.busy || categorySession.selecting) return;
