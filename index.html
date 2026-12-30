@@ -136,14 +136,17 @@ let editing = null;
 let searchCategory = '';
 let searchQuery = '';
 let loadError = false;
-let data = { recipes: [], favorites: [] };
+let data = { recipes: [], favorites: [], deletedExamples: [] };
 
 try {
   const saved = localStorage.getItem(key);
   if (saved) {
     const parsed = JSON.parse(saved);
     if (!Array.isArray(parsed?.recipes) || !Array.isArray(parsed?.favorites)) throw new Error();
-    data = parsed;
+    data = {
+      ...parsed,
+      deletedExamples: Array.isArray(parsed.deletedExamples) ? parsed.deletedExamples : []
+    };
   }
 } catch {
   loadError = true;
@@ -205,7 +208,9 @@ function toolbar(title, back) {
 }
 
 function allRecipes() {
-  return [...examples, ...data.recipes];
+  const recipesById = new Map(examples.map(recipe => [recipe.id, recipe]));
+  for (const recipe of data.recipes) recipesById.set(recipe.id, recipe);
+  return [...recipesById.values()].filter(recipe => !data.deletedExamples.includes(recipe.id));
 }
 
 function go(route = '') {
@@ -296,8 +301,12 @@ function detail(recipe, source) {
   bar.append(star);
   app.append(bar, status);
 
+  const originalExample = examples.find(item => item.id === recipe.id);
+  const showOriginalGraphic = originalExample?.graphic
+    && recipe.title === originalExample.title
+    && JSON.stringify(recipe.ingredients) === JSON.stringify(originalExample.ingredients);
   const paper = el('article', 'paper');
-  if (recipe.graphic) {
+  if (showOriginalGraphic) {
     const photo = button('', 'image-button', () => {
       document.querySelector('#expanded-photo').src = sushiGraphic;
       photoDialog.showModal();
@@ -315,20 +324,17 @@ function detail(recipe, source) {
   body.append(recipeList('Zutaten', recipe.ingredients), recipeList('Zubereitung', recipe.steps, true));
   paper.append(body);
   app.append(paper);
-  if (data.recipes.some(item => item.id === recipe.id)) {
-    const actions = el('div', 'actions');
-    actions.append(
-      button('Rezept bearbeiten', 'action', () => openEditor(recipe.category, recipe)),
-      button('Rezept löschen', 'action', () => {
-        if (!confirm('Möchtest du dieses Rezept löschen?')) return;
-        const recipes = data.recipes.filter(item => item.id !== recipe.id);
-        const favorites = data.favorites.filter(id => id !== recipe.id);
-        if (save({ recipes, favorites })) go(source);
-        else status.textContent = 'Das Rezept konnte nicht gelöscht werden.';
-      })
-    );
-    app.append(actions);
-  }
+  const actions = el('div', 'actions');
+  actions.append(button('Rezept bearbeiten', 'action', () => openEditor(recipe.category, recipe)));
+  actions.append(button('Rezept löschen', 'action', () => {
+    if (!confirm('Möchtest du dieses Rezept löschen?')) return;
+    const recipes = data.recipes.filter(item => item.id !== recipe.id);
+    const favorites = data.favorites.filter(id => id !== recipe.id);
+    const deletedExamples = originalExample ? [...data.deletedExamples, recipe.id] : data.deletedExamples;
+    if (save({ ...data, recipes, favorites, deletedExamples })) go(source);
+    else status.textContent = 'Das Rezept konnte nicht gelöscht werden.';
+  }));
+  app.append(actions);
 }
 
 function openEditor(category, recipe = null) {
@@ -357,6 +363,7 @@ form.addEventListener('submit', event => {
   const fields = new FormData(form);
   const lines = name => fields.get(name).split('\n').map(line => line.trim()).filter(Boolean);
   const recipe = {
+    ...editing,
     id: editing?.id ?? 'eigen-' + Date.now() + '-' + Math.random().toString(36).slice(2, 9),
     title: fields.get('title').trim(),
     category: fields.get('category'),
@@ -367,9 +374,10 @@ form.addEventListener('submit', event => {
     formError.textContent = 'Bitte fülle Name, Zutaten und Zubereitung aus.';
     return;
   }
-  const recipes = editing
-    ? data.recipes.map(item => item.id === editing.id ? recipe : item)
-    : [...data.recipes, recipe];
+  const recipes = [...data.recipes];
+  const savedIndex = recipes.findIndex(item => item.id === recipe.id);
+  if (savedIndex === -1) recipes.push(recipe);
+  else recipes[savedIndex] = recipe;
   if (!save({ ...data, recipes })) {
     formError.textContent = 'Dieses Rezept konnte im Browser nicht gespeichert werden.';
     return;
