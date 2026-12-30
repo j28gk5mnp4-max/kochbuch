@@ -61,9 +61,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .image-button { padding: 0; border: 0; display: block; background: none; width: 100%; }
 .image-button img, .expanded img { width: 100%; height: auto; display: block; }
 .image-button img { width: 100%; height: auto; }
-.card.graphic-card { display: block; min-height: 0; aspect-ratio: auto; align-self: start; background: #201d19; }
-.card.graphic-card::after { display: none; }
-.card .recipe-thumb { display: block; width: 100%; height: auto; }
+.card .recipe-thumb { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; z-index: -2; }
+/* Hochformatige Rezeptposter: nur den Fotobereich zwischen Kopfzeile und Zutaten zeigen. */
+.card .recipe-thumb.poster-preview { top: -48%; bottom: auto; left: 50%; right: auto; width: auto; min-width: 100%; height: 400%; max-width: none; transform: translateX(-50%); object-fit: cover; }
 .paper.graphic-only { background: #141311; border-color: var(--border); }
 .expanded img { margin-top: .75rem; }
 .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .9rem; }
@@ -373,13 +373,17 @@ function recipeGrid(grid, recipes, query, empty, categoryId) {
   for (const recipe of matches) {
     const crop = recipe.crop ?? categories.find(category => category.id === recipe.category)?.crop;
     const source = categoryId ? 'kategorie/' + categoryId : 'favoriten';
-    const graphicOnly = !!recipe.imageId || fullSushi(recipe);
     const openRecipe = () => go('rezept/' + recipe.id + '/' + source);
-    const tile = graphicOnly ? button('', 'card graphic-card', openRecipe) : card(recipe.title, crop, openRecipe);
-    if (graphicOnly) {
-      tile.setAttribute('aria-label', looksLikeFileId(recipe.title) ? 'Rezeptgrafik öffnen' : recipe.title);
+    const title = looksLikeFileId(recipe.title) || !recipe.title.trim() ? 'Rezept' : recipe.title;
+    // Eingebaute Rezepte verwenden ihre vorhandenen Food-Vorschaubilder.
+    // Eigene Rezeptgrafiken werden nur in der Vorschau beschnitten.
+    const tile = card(title, recipe.imageId ? null : crop, openRecipe);
+    if (recipe.imageId) {
       const thumb = el('img', 'recipe-thumb');
       thumb.alt = '';
+      thumb.addEventListener('load', () => {
+        thumb.classList.toggle('poster-preview', thumb.naturalHeight > thumb.naturalWidth * 1.18);
+      });
       tile.prepend(thumb);
       attachImage(thumb, recipe);
     }
