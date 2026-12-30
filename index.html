@@ -61,7 +61,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .image-button { padding: 0; border: 0; display: block; background: none; width: 100%; }
 .image-button img, .expanded img { width: 100%; height: auto; display: block; }
 .image-button img { width: 100%; height: auto; }
-.card .recipe-thumb { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 22%; z-index: -2; }
+.card.graphic-card { display: block; min-height: 0; aspect-ratio: auto; align-self: start; background: #201d19; }
+.card.graphic-card::after { display: none; }
+.card .recipe-thumb { display: block; width: 100%; height: auto; }
 .paper.graphic-only { background: #141311; border-color: var(--border); }
 .expanded img { margin-top: .75rem; }
 .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .9rem; }
@@ -83,6 +85,19 @@ a { color: var(--gold-light); }
 <body>
 <main id="app"></main>
 <input type="file" id="recipe-image" accept="image/*" hidden>
+
+<dialog id="recipe-name-dialog" aria-labelledby="name-heading">
+  <form id="recipe-name-form" method="dialog">
+    <h2 id="name-heading">Rezeptname</h2>
+    <label>Name für die Suche
+      <input id="recipe-name" class="field" placeholder="z. B. Magerquark-Kräuterdip" maxlength="100" required autocomplete="off">
+    </label>
+    <div class="actions">
+      <button class="action" type="submit" value="save">Speichern</button>
+      <button class="action" type="submit" value="cancel" formnovalidate>Abbrechen</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="photo-dialog" class="expanded" aria-label="Rezeptgrafik">
   <form method="dialog"><button class="action" type="submit">Schließen</button></form>
@@ -123,6 +138,8 @@ const key = 'onkel-bobs-kochbuch-v1';
 const app = document.querySelector('#app');
 const picker = document.querySelector('#recipe-image');
 const photoDialog = document.querySelector('#photo-dialog');
+const nameDialog = document.querySelector('#recipe-name-dialog');
+const nameInput = document.querySelector('#recipe-name');
 let pickerContext = null;
 let imageDbPromise;
 let activeUrls = new Set();
@@ -177,6 +194,29 @@ function pickImage(category) {
   picker.value = '';
   picker.click();
 }
+function askRecipeName(initial = '') {
+  nameInput.value = initial;
+  nameInput.setCustomValidity('');
+  nameDialog.returnValue = '';
+  nameDialog.showModal();
+  nameInput.focus();
+  return new Promise(resolve => {
+    nameDialog.addEventListener('close', () => {
+      resolve(nameDialog.returnValue === 'save' ? nameInput.value.trim() : null);
+    }, { once: true });
+  });
+}
+nameInput.addEventListener('input', () => nameInput.setCustomValidity(''));
+document.querySelector('#recipe-name-form').addEventListener('submit', event => {
+  if (event.submitter?.value !== 'cancel' && !nameInput.value.trim()) {
+    event.preventDefault();
+    nameInput.setCustomValidity('Bitte gib einen Rezeptnamen ein.');
+    nameInput.reportValidity();
+  }
+});
+function looksLikeFileId(title) {
+  return /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(title);
+}
 async function validateImage(file) {
   if (!file.type.startsWith('image/') || file.type === 'image/svg+xml') throw new Error('Bitte wähle ein Foto oder eine PNG-, JPEG- oder WebP-Datei.');
   const url = URL.createObjectURL(file);
@@ -205,11 +245,12 @@ picker.addEventListener('change', async () => {
   const newImageId = 'bild-' + Date.now() + '-' + Math.random().toString(36).slice(2);
   try {
     await validateImage(file);
+    const name = await askRecipeName();
+    if (!name) return;
     await storeImage(newImageId, file);
-    const name = file.name.replace(/\.[^.]+$/, '').replace(/_/g, ' ').trim().slice(0, 100);
     const recipe = {
       id: 'eigen-' + Date.now() + '-' + Math.random().toString(36).slice(2),
-      title: name || 'Neues Rezept',
+      title: name,
       category,
       imageId: newImageId
     };
@@ -294,7 +335,7 @@ function toolbar(title, back) {
   const bar = el('header', 'toolbar');
   const previous = button('‹', 'icon', back);
   previous.setAttribute('aria-label', 'Zurück');
-  bar.append(previous, el('h1', '', title));
+  bar.append(previous, title ? el('h1', '', title) : el('span'));
   return bar;
 }
 
@@ -332,8 +373,11 @@ function recipeGrid(grid, recipes, query, empty, categoryId) {
   for (const recipe of matches) {
     const crop = recipe.crop ?? categories.find(category => category.id === recipe.category)?.crop;
     const source = categoryId ? 'kategorie/' + categoryId : 'favoriten';
-    const tile = card(recipe.title, recipe.imageId || fullSushi(recipe) ? null : crop, () => go('rezept/' + recipe.id + '/' + source));
-    if (recipe.imageId || fullSushi(recipe)) {
+    const graphicOnly = !!recipe.imageId || fullSushi(recipe);
+    const openRecipe = () => go('rezept/' + recipe.id + '/' + source);
+    const tile = graphicOnly ? button('', 'card graphic-card', openRecipe) : card(recipe.title, crop, openRecipe);
+    if (graphicOnly) {
+      tile.setAttribute('aria-label', looksLikeFileId(recipe.title) ? 'Rezeptgrafik öffnen' : recipe.title);
       const thumb = el('img', 'recipe-thumb');
       thumb.alt = '';
       tile.prepend(thumb);
@@ -381,7 +425,8 @@ function recipeList(title, items, ordered = false) {
 }
 
 function detail(recipe, source) {
-  const bar = toolbar(recipe.title, () => go(source));
+  const graphicOnly = !!recipe.imageId || fullSushi(recipe);
+  const bar = toolbar(graphicOnly ? '' : recipe.title, () => go(source));
   const favorite = data.favorites.includes(recipe.id);
   const status = el('p', 'message');
   status.setAttribute('role', 'status');
@@ -400,11 +445,10 @@ function detail(recipe, source) {
   app.append(bar, status);
 
   const originalExample = examples.find(item => item.id === recipe.id);
-  const graphicOnly = !!recipe.imageId || fullSushi(recipe);
   const paper = el('article', graphicOnly ? 'paper graphic-only' : 'paper');
   if (graphicOnly) {
     const img = el('img');
-    img.alt = 'Rezeptgrafik: ' + recipe.title;
+    img.alt = looksLikeFileId(recipe.title) ? 'Rezeptgrafik' : 'Rezeptgrafik: ' + recipe.title;
     const photo = button('', 'image-button', () => {
       if (!img.getAttribute('src')) return;
       const expanded = document.querySelector('#expanded-photo');
@@ -425,6 +469,14 @@ function detail(recipe, source) {
   }
   app.append(paper);
   const actions = el('div', 'actions');
+  if (recipe.imageId) actions.append(button('Rezeptname ändern', 'action', async () => {
+    const name = await askRecipeName(looksLikeFileId(recipe.title) ? '' : recipe.title);
+    if (!name || name === recipe.title) return;
+    if (upsert({ ...recipe, title: name })) {
+      searchQuery = '';
+      render();
+    } else status.textContent = 'Der Rezeptname konnte nicht gespeichert werden.';
+  }));
   actions.append(button('Rezept löschen', 'action', () => {
     if (!confirm('Möchtest du dieses Rezept löschen?')) return;
     const recipes = data.recipes.filter(item => item.id !== recipe.id);
