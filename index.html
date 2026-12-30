@@ -49,6 +49,37 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .icon:hover { border-color: var(--border); }
 .field { width: 100%; padding: .7rem .8rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--surface); color: var(--ink); }
 .search { margin-bottom: .9rem; }
+.recipe-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.recipe-grid .card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.recipe-grid .card.drag-source { opacity: .38; }
+.recipe-grid .card.drop-target { outline: 3px solid var(--gold-light); outline-offset: -3px; }
+.drag-preview { position: fixed !important; z-index: 20; pointer-events: none; opacity: .9; margin: 0; box-shadow: 0 8px 24px #000b; border-color: var(--gold-light); }
+.reorder-hint { color: var(--muted); font-size: .82rem; margin: -.35rem 0 .75rem; }
+.custom-category { background: radial-gradient(ellipse at 50% 20%, #5a4025, #312419 70%); }
+.category-symbol { position: absolute; inset: .65rem 0 auto; color: var(--gold); font-size: clamp(2.4rem, 11vw, 4.5rem); line-height: 1; z-index: -1; opacity: .85; }
+.home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.home-grid .card { border-color: #9e794e; aspect-ratio: 1.4; }
+.card .category-thumb { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -2; }
+.home-actions { display: grid; grid-template-columns: 1.45fr 1fr; gap: .7rem; margin-top: 1.2rem; }
+.home-actions .action { min-width: 0; padding: .65rem .3rem; font-family: Georgia, serif; font-size: clamp(.85rem, 3.8vw, 1.15rem); white-space: normal; border-radius: .65rem; }
+#category-dialog { width: min(28rem, calc(100% - 2.5rem)); max-height: 90dvh; padding: clamp(1.05rem, 5vw, 2rem); background: linear-gradient(135deg,#2c2118,#1a1510); border: 1.5px solid #97714c; border-radius: 1.4rem; box-shadow: 0 15px 50px #000b; }
+#category-dialog::backdrop { background: #000a; }
+#category-dialog h2 { font-size: clamp(1.45rem, 5.8vw, 2rem); color: var(--gold-light); text-align: center; margin: 0 0 1.15rem; line-height: 1.15; }
+#category-dialog label, .category-photo-label { display: block; font: bold 1.1rem Georgia, serif; color: var(--ink); margin: 1rem 0 .55rem; }
+#category-dialog .field { font: 1.15rem Georgia, serif; margin-top: .5rem; border: 1px solid #b08a62; background: #36271d; padding: .65rem .8rem; }
+.category-photo-button { position: relative; overflow: hidden; width: 100%; min-height: 8.6rem; padding: 1.2rem .65rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .75rem; background: #1d1712; border: 1.5px dashed var(--gold); border-radius: .95rem; color: var(--ink); font: bold 1.15rem Georgia, serif; }
+.category-photo-button .photo-icon { position: relative; width: 2.6rem; height: 2.1rem; border: 2px solid var(--gold); border-radius: .3rem; }
+.photo-icon::before { content: ''; position: absolute; right: .3rem; top: .25rem; width: .43rem; height: .43rem; border: 2px solid var(--gold); border-radius: 50%; }
+.photo-icon::after { content: ''; position: absolute; width: 1.4rem; height: .8rem; border-top: 2px solid var(--gold); border-left: 2px solid var(--gold); transform: rotate(45deg); left: .25rem; bottom: -.1rem; }
+.category-photo-button.has-photo { padding: 0; border-style: solid; }
+.category-preview { width: 100%; height: 8.6rem; object-fit: cover; display: block; }
+.category-preview[hidden] { display: none; }
+.category-photo-button.has-photo .photo-icon { display: none; }
+.category-photo-button.has-photo .photo-button-label { position: absolute; inset: auto 0 0; padding: .6rem; background: #000b; text-shadow: 0 1px 3px #000; }
+#category-dialog .category-actions { display: grid; gap: .7rem; margin-top: 1.5rem; }
+#category-dialog .category-actions .action { font: bold 1.2rem Georgia, serif; border-width: 2px; padding: .65rem; border-radius: .9rem; }
+#category-dialog .category-actions .cancel { border-color: #97714c; color: var(--ink); }
+#category-dialog button:disabled { opacity: .65; cursor: default; }
 .action { border: 1px solid var(--gold); color: var(--gold-light); background: #211b13; border-radius: .75rem; padding: .75rem 1rem; }
 .action:hover { background: #38291a; }
 .wide { display: block; width: 100%; margin-top: 1rem; }
@@ -79,12 +110,14 @@ a { color: var(--gold-light); }
 @media (min-width: 42rem) {
   main { padding-inline: 1.5rem; }
   .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .recipe-grid, .home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>
 </head>
 <body>
 <main id="app"></main>
 <input type="file" id="recipe-image" accept="image/*" hidden>
+<input type="file" id="category-image" accept="image/*" hidden>
 
 <dialog id="recipe-name-dialog" aria-labelledby="name-heading">
   <form id="recipe-name-form" method="dialog">
@@ -95,6 +128,26 @@ a { color: var(--gold-light); }
     <div class="actions">
       <button class="action" type="submit" value="save">Speichern</button>
       <button class="action" type="submit" value="cancel" formnovalidate>Abbrechen</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="category-dialog" aria-labelledby="category-heading">
+  <form id="category-form" method="dialog">
+    <h2 id="category-heading" tabindex="-1">Kategorie hinzufügen</h2>
+    <label>Kategoriename
+      <input id="category-name" class="field" placeholder="z. B. Torten" maxlength="60" required autocomplete="off">
+    </label>
+    <span class="category-photo-label">Hintergrundbild</span>
+    <button id="category-photo-button" class="category-photo-button" type="button" aria-label="Hintergrundbild aus der Fotomediathek auswählen">
+      <img id="category-preview" class="category-preview" alt="Vorschau des Hintergrundbildes" hidden>
+      <span class="photo-icon" aria-hidden="true"></span>
+      <span id="category-photo-label" class="photo-button-label">Foto auswählen</span>
+    </button>
+    <p id="category-status" class="message" role="status"></p>
+    <div class="category-actions">
+      <button class="action" type="submit" value="save">Speichern</button>
+      <button class="action cancel" type="submit" value="cancel" formnovalidate>Abbrechen</button>
     </div>
   </form>
 </dialog>
@@ -140,6 +193,32 @@ const picker = document.querySelector('#recipe-image');
 const photoDialog = document.querySelector('#photo-dialog');
 const nameDialog = document.querySelector('#recipe-name-dialog');
 const nameInput = document.querySelector('#recipe-name');
+const categoryDialog = document.querySelector('#category-dialog');
+const categoryInput = document.querySelector('#category-name');
+const categoryPicker = document.querySelector('#category-image');
+const categoryPhotoButton = document.querySelector('#category-photo-button');
+const categoryPreview = document.querySelector('#category-preview');
+const categoryPhotoLabel = document.querySelector('#category-photo-label');
+const categoryStatus = document.querySelector('#category-status');
+const categoryForm = document.querySelector('#category-form');
+let categorySession = null;
+let categoryPreviewUrl = null;
+function clearCategoryPreview() {
+  if (categoryPreviewUrl) URL.revokeObjectURL(categoryPreviewUrl);
+  categoryPreviewUrl = null;
+  categoryPreview.removeAttribute('src');
+  categoryPreview.hidden = true;
+  categoryPhotoButton.classList.remove('has-photo');
+  categoryPhotoLabel.textContent = 'Foto auswählen';
+}
+function showCategoryPreview(blob) {
+  clearCategoryPreview();
+  categoryPreviewUrl = URL.createObjectURL(blob);
+  categoryPreview.src = categoryPreviewUrl;
+  categoryPreview.hidden = false;
+  categoryPhotoButton.classList.add('has-photo');
+  categoryPhotoLabel.textContent = 'Foto ändern';
+}
 let pickerContext = null;
 let imageDbPromise;
 let activeUrls = new Set();
@@ -232,8 +311,12 @@ async function validateImage(file) {
 function upsert(recipe) {
   const recipes = [...data.recipes];
   const i = recipes.findIndex(item => item.id === recipe.id);
-  if (i < 0) recipes.push(recipe);
-  else recipes[i] = recipe;
+  if (i < 0) {
+    recipes.push(recipe);
+    const order = [recipe.id, ...orderedRecipes(recipe.category).map(item => item.id)];
+    return save({ ...data, recipes, recipeOrders: { ...data.recipeOrders, [recipe.category]: order } });
+  }
+  recipes[i] = recipe;
   return save({ ...data, recipes });
 }
 picker.addEventListener('change', async () => {
@@ -268,7 +351,7 @@ picker.addEventListener('change', async () => {
 let searchCategory = '';
 let searchQuery = '';
 let loadError = false;
-let data = { recipes: [], favorites: [], deletedExamples: [] };
+let data = { recipes: [], favorites: [], deletedExamples: [], customCategories: [], recipeOrders: {} };
 
 try {
   const saved = localStorage.getItem(key);
@@ -277,7 +360,9 @@ try {
     if (!Array.isArray(parsed?.recipes) || !Array.isArray(parsed?.favorites)) throw new Error();
     data = {
       ...parsed,
-      deletedExamples: Array.isArray(parsed.deletedExamples) ? parsed.deletedExamples : []
+      deletedExamples: Array.isArray(parsed.deletedExamples) ? parsed.deletedExamples : [],
+      customCategories: Array.isArray(parsed.customCategories) ? parsed.customCategories : [],
+      recipeOrders: parsed.recipeOrders && typeof parsed.recipeOrders === 'object' && !Array.isArray(parsed.recipeOrders) ? parsed.recipeOrders : {}
     };
   }
 } catch {
@@ -345,6 +430,137 @@ function allRecipes() {
   return [...recipesById.values()].filter(recipe => !data.deletedExamples.includes(recipe.id));
 }
 
+function allCategories() {
+  return [...categories, ...data.customCategories];
+}
+
+// Bestehende Installationen behalten zunächst ihre bisherige Reihenfolge.
+function orderedRecipes(scope) {
+  const recipes = allRecipes().filter(recipe => scope === 'favoriten'
+    ? data.favorites.includes(recipe.id) : recipe.category === scope);
+  const byId = new Map(recipes.map(recipe => [recipe.id, recipe]));
+  const order = Array.isArray(data.recipeOrders[scope]) ? data.recipeOrders[scope] : [];
+  const sorted = [];
+  for (const id of order) {
+    if (byId.has(id)) { sorted.push(byId.get(id)); byId.delete(id); }
+  }
+  return [...sorted, ...byId.values()];
+}
+
+function moveRecipe(scope, sourceId, targetId) {
+  const order = orderedRecipes(scope).map(recipe => recipe.id);
+  const from = order.indexOf(sourceId);
+  const to = order.indexOf(targetId);
+  if (from < 0 || to < 0 || from === to) return false;
+  order.splice(from, 1);
+  order.splice(to, 0, sourceId);
+  if (!save({ ...data, recipeOrders: { ...data.recipeOrders, [scope]: order } })) {
+    uploadError('Die Reihenfolge konnte nicht gespeichert werden.');
+    return false;
+  }
+  return true;
+}
+
+function addCategory() { openCategoryDialog(); }
+function openCategoryDialog(category = null) {
+  const session = { category, file: null, busy: false, selecting: false, selection: 0 };
+  categorySession = session;
+  clearCategoryPreview();
+  categoryStatus.textContent = '';
+  categoryInput.value = category?.title ?? '';
+  categoryInput.setCustomValidity('');
+  document.querySelector('#category-heading').textContent = category ? 'Kategorie bearbeiten' : 'Kategorie hinzufügen';
+  categoryDialog.returnValue = '';
+  categoryDialog.showModal();
+  document.querySelector('#category-heading').focus();
+  if (category?.imageId) getImage(category.imageId).then(blob => {
+    if (categorySession === session && !session.file && blob) showCategoryPreview(blob);
+  }).catch(() => {});
+}
+categoryInput.addEventListener('input', () => categoryInput.setCustomValidity(''));
+categoryPhotoButton.addEventListener('click', () => {
+  if (!categorySession || categorySession.busy || categorySession.selecting) return;
+  categoryPicker.value = '';
+  categoryPicker.click();
+});
+categoryPicker.addEventListener('change', async () => {
+  const session = categorySession;
+  const file = categoryPicker.files[0];
+  if (!file || !session || session.busy) return;
+  const selection = ++session.selection;
+  session.selecting = true;
+  categoryPhotoButton.disabled = true;
+  categoryForm.querySelector('button[value="save"]').disabled = true;
+  categoryStatus.textContent = '';
+  try {
+    await validateImage(file);
+    if (categorySession !== session || session.selection !== selection) return;
+    session.file = file;
+    showCategoryPreview(file);
+  } catch (error) {
+    if (categorySession === session) categoryStatus.textContent = error?.message || 'Das Foto konnte nicht geöffnet werden.';
+  } finally {
+    if (categorySession === session && session.selection === selection) {
+      session.selecting = false;
+      categoryPhotoButton.disabled = false;
+      categoryForm.querySelector('button[value="save"]').disabled = false;
+    }
+  }
+});
+categoryForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const session = categorySession;
+  if (!session || session.busy) return;
+  if (event.submitter?.value === 'cancel') { categoryDialog.close('cancel'); return; }
+  if (session.selecting) return;
+  const title = categoryInput.value.trim();
+  const normalized = title.toLocaleLowerCase('de');
+  if (!title || normalized === 'favoriten' || allCategories().some(c => c.id !== session.category?.id && c.title.toLocaleLowerCase('de') === normalized)) {
+    categoryInput.setCustomValidity(!title ? 'Bitte gib einen Kategorienamen ein.' : 'Diese Kategorie gibt es bereits.');
+    categoryInput.reportValidity();
+    return;
+  }
+  session.busy = true;
+  categoryStatus.textContent = 'Wird gespeichert …';
+  const controls = [...categoryForm.querySelectorAll('button, input')];
+  controls.forEach(control => control.disabled = true);
+  let newImageId = null;
+  let committed = false;
+  try {
+    const category = session.category ? { ...session.category, title } : {
+      id: 'kategorie-' + Date.now() + '-' + Math.random().toString(36).slice(2), title
+    };
+    if (session.file) {
+      newImageId = 'kategorie-bild-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      await storeImage(newImageId, session.file);
+      category.imageId = newImageId;
+    }
+    const customCategories = session.category
+      ? data.customCategories.map(c => c.id === category.id ? category : c)
+      : [...data.customCategories, category];
+    if (!save({ ...data, customCategories })) throw new Error('Die Kategorie konnte nicht gespeichert werden.');
+    committed = true;
+    if (newImageId && session.category?.imageId) removeImage(session.category.imageId).catch(() => {});
+    categoryDialog.close('save');
+    render();
+  } catch (error) {
+    if (newImageId && !committed) await removeImage(newImageId).catch(() => {});
+    categoryStatus.textContent = error?.name === 'QuotaExceededError' ? 'Nicht genug Speicherplatz für das Hintergrundbild.' : error?.message || 'Das Speichern ist fehlgeschlagen.';
+  } finally {
+    session.busy = false;
+    controls.forEach(control => control.disabled = false);
+  }
+});
+categoryDialog.addEventListener('cancel', event => {
+  if (categorySession?.busy) event.preventDefault();
+});
+categoryDialog.addEventListener('close', () => {
+  categorySession = null;
+  clearCategoryPreview();
+  categoryPhotoButton.disabled = false;
+  categoryForm.querySelector('button[value="save"]').disabled = false;
+});
+
 function go(route = '') {
   location.hash = route;
 }
@@ -356,11 +572,27 @@ function home() {
   const title = el('h1', '', 'Onkel Bobs');
   title.append(el('br'), document.createTextNode('Kochbuch'));
   hero.append(mark, title);
-  const grid = el('div', 'grid');
-  for (const category of categories) {
-    grid.append(card(category.title, category.crop, () => go('kategorie/' + category.id)));
+  const grid = el('div', 'grid home-grid');
+  for (const category of allCategories()) {
+    const tile = card(category.title, category.imageId ? null : category.crop, () => go('kategorie/' + category.id));
+    if (category.imageId) {
+      const thumb = el('img', 'category-thumb');
+      thumb.alt = '';
+      thumb.draggable = false;
+      tile.prepend(thumb);
+      attachImage(thumb, category);
+    } else if (!category.crop) {
+      tile.classList.add('custom-category');
+      const symbol = el('span', 'category-symbol', '♨');
+      symbol.setAttribute('aria-hidden', 'true');
+      tile.prepend(symbol);
+    }
+    grid.append(tile);
   }
-  app.append(hero, grid, button('♡  Favoriten', 'action wide', () => go('favoriten')));
+  const actions = el('div', 'home-actions');
+  actions.append(button('+ Kategorie hinzufügen', 'action', addCategory),
+    button('♡ Favoriten', 'action', () => go('favoriten')));
+  app.append(hero, grid, actions);
 }
 
 function recipeGrid(grid, recipes, query, empty, categoryId) {
@@ -371,16 +603,20 @@ function recipeGrid(grid, recipes, query, empty, categoryId) {
     return;
   }
   for (const recipe of matches) {
-    const crop = recipe.crop ?? categories.find(category => category.id === recipe.category)?.crop;
+    const crop = recipe.crop ?? allCategories().find(category => category.id === recipe.category)?.crop;
     const source = categoryId ? 'kategorie/' + categoryId : 'favoriten';
     const openRecipe = () => go('rezept/' + recipe.id + '/' + source);
     const title = looksLikeFileId(recipe.title) || !recipe.title.trim() ? 'Rezept' : recipe.title;
     // Eingebaute Rezepte verwenden ihre vorhandenen Food-Vorschaubilder.
     // Eigene Rezeptgrafiken werden nur in der Vorschau beschnitten.
     const tile = card(title, recipe.imageId ? null : crop, openRecipe);
+    tile.dataset.recipeId = recipe.id;
+    tile.setAttribute('aria-label', title);
+    tile.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight');
     if (recipe.imageId) {
       const thumb = el('img', 'recipe-thumb');
       thumb.alt = '';
+      thumb.draggable = false;
       thumb.addEventListener('load', () => {
         thumb.classList.toggle('poster-preview', thumb.naturalHeight > thumb.naturalWidth * 1.18);
       });
@@ -391,32 +627,180 @@ function recipeGrid(grid, recipes, query, empty, categoryId) {
   }
 }
 
+// Aktivierung erst nach langem Drücken: normales Antippen und Scrollen bleiben möglich.
+function enableReordering(grid, scope, refresh) {
+  let drag = null;
+  let suppressClickUntil = 0;
+  let frame = 0;
+  const tileAt = (x, y) => {
+    const hit = document.elementFromPoint(x, y)?.closest('.card[data-recipe-id]');
+    return hit && grid.contains(hit) ? hit : null;
+  };
+  function updateTarget() {
+    if (!drag?.active) return;
+    drag.preview.style.left = drag.x - drag.offsetX + 'px';
+    drag.preview.style.top = drag.y - drag.offsetY + 'px';
+    const hit = tileAt(drag.x, drag.y);
+    const target = hit && hit !== drag.tile ? hit : null;
+    if (target !== drag.target) {
+      drag.target?.classList.remove('drop-target');
+      drag.target = target;
+      target?.classList.add('drop-target');
+    }
+  }
+  function autoScroll() {
+    if (!drag?.active) return;
+    const edge = 65;
+    const y = drag.y;
+    const height = window.innerHeight;
+    const delta = y < edge ? -Math.ceil((edge - y) / 5)
+      : y > height - edge ? Math.ceil((y - height + edge) / 5) : 0;
+    if (delta) { window.scrollBy(0, delta); updateTarget(); }
+    frame = requestAnimationFrame(autoScroll);
+  }
+  function begin(tile, x, y, touchId = null) {
+    if (drag || grid.querySelectorAll('.card[data-recipe-id]').length < 2) return;
+    const rect = tile.getBoundingClientRect();
+    drag = { tile, x, y, startX: x, startY: y, touchId, active: false, target: null,
+      offsetX: x - rect.left, offsetY: y - rect.top };
+    drag.timer = setTimeout(() => {
+      if (!drag || !grid.isConnected || !tile.isConnected) { finish(false); return; }
+      drag.active = true;
+      const preview = tile.cloneNode(true);
+      preview.classList.add('drag-preview');
+      preview.setAttribute('aria-hidden', 'true');
+      preview.tabIndex = -1;
+      preview.style.width = rect.width + 'px';
+      preview.style.height = rect.height + 'px';
+      drag.preview = preview;
+      tile.classList.add('drag-source');
+      document.body.append(preview);
+      updateTarget();
+      frame = requestAnimationFrame(autoScroll);
+    }, 420);
+  }
+  function move(x, y, event) {
+    if (!drag) return;
+    if (!drag.active && Math.hypot(x - drag.startX, y - drag.startY) > 10) {
+      finish(false);
+      return;
+    }
+    drag.x = x; drag.y = y;
+    if (drag.active) {
+      if (event.cancelable) event.preventDefault();
+      updateTarget();
+    }
+  }
+  function finish(drop, x, y) {
+    if (!drag) return false;
+    const state = drag;
+    clearTimeout(state.timer);
+    cancelAnimationFrame(frame);
+    if (state.active && Number.isFinite(x) && Number.isFinite(y)) {
+      state.x = x; state.y = y; updateTarget();
+    }
+    drag = null;
+    state.preview?.remove();
+    state.tile.classList.remove('drag-source');
+    state.target?.classList.remove('drop-target');
+    if (state.active) {
+      suppressClickUntil = Date.now() + 450;
+      if (drop && state.target && grid.isConnected && moveRecipe(scope, state.tile.dataset.recipeId, state.target.dataset.recipeId)) refresh();
+    }
+    return state.active;
+  }
+  grid.addEventListener('contextmenu', event => { if (event.target.closest('.card[data-recipe-id]')) event.preventDefault(); });
+  grid.addEventListener('dragstart', event => event.preventDefault());
+  grid.addEventListener('click', event => {
+    if (drag?.active || Date.now() < suppressClickUntil) {
+      event.preventDefault(); event.stopImmediatePropagation();
+    }
+  }, true);
+  grid.addEventListener('touchstart', event => {
+    if (event.touches.length !== 1) { finish(false); return; }
+    const tile = event.target.closest('.card[data-recipe-id]');
+    if (!tile) return;
+    const touch = event.changedTouches[0];
+    begin(tile, touch.clientX, touch.clientY, touch.identifier);
+  }, { passive: true });
+  grid.addEventListener('touchmove', event => {
+    if (drag?.touchId == null) return;
+    const touch = [...event.touches].find(t => t.identifier === drag.touchId);
+    if (touch) move(touch.clientX, touch.clientY, event);
+  }, { passive: false });
+  grid.addEventListener('touchend', event => {
+    if (drag?.touchId == null) return;
+    const touch = [...event.changedTouches].find(t => t.identifier === drag.touchId);
+    if (touch && finish(true, touch.clientX, touch.clientY) && event.cancelable) event.preventDefault();
+  }, { passive: false });
+  grid.addEventListener('touchcancel', () => finish(false));
+  grid.addEventListener('pointerdown', event => {
+    if (event.pointerType === 'touch' || event.button !== 0) return;
+    const tile = event.target.closest('.card[data-recipe-id]');
+    if (!tile) return;
+    begin(tile, event.clientX, event.clientY);
+    try { tile.setPointerCapture(event.pointerId); } catch {}
+  });
+  grid.addEventListener('pointermove', event => {
+    if (event.pointerType !== 'touch' && drag?.touchId === null) move(event.clientX, event.clientY, event);
+  });
+  grid.addEventListener('pointerup', event => {
+    if (event.pointerType !== 'touch' && drag?.touchId === null) {
+      if (finish(true, event.clientX, event.clientY) && event.cancelable) event.preventDefault();
+    }
+  });
+  grid.addEventListener('pointercancel', event => { if (event.pointerType !== 'touch') finish(false); });
+  grid.addEventListener('keydown', event => {
+    if (!event.altKey || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    const tile = event.target.closest('.card[data-recipe-id]');
+    const tiles = [...grid.querySelectorAll('.card[data-recipe-id]')];
+    const index = tiles.indexOf(tile);
+    const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2 }[event.key];
+    const target = tiles[index + offset];
+    if (index < 0 || !target) return;
+    event.preventDefault();
+    const id = tile.dataset.recipeId;
+    if (moveRecipe(scope, id, target.dataset.recipeId)) {
+      refresh();
+      [...grid.querySelectorAll('.card[data-recipe-id]')].find(card => card.dataset.recipeId === id)?.focus();
+    }
+  });
+  return () => finish(false);
+}
+
+let cancelReordering = null;
 function collection(category) {
   const title = category?.title ?? 'Favoriten';
-  const recipes = allRecipes().filter(recipe => category
-    ? recipe.category === category.id
-    : data.favorites.includes(recipe.id));
   const categoryId = category?.id;
   const scope = categoryId ?? 'favoriten';
   if (searchCategory !== scope) {
     searchCategory = scope;
     searchQuery = '';
   }
-  app.append(toolbar(title, () => go()));
+  const bar = toolbar(title, () => go());
+  if (category && data.customCategories.some(c => c.id === category.id)) {
+    const edit = button('✎', 'icon', () => openCategoryDialog(category));
+    edit.setAttribute('aria-label', 'Kategorie bearbeiten');
+    bar.append(edit);
+  }
+  app.append(bar);
   const search = el('input', 'field search');
   search.type = 'search';
   search.placeholder = 'Rezept suchen';
   search.setAttribute('aria-label', 'Rezept suchen');
   search.value = searchQuery;
-  const grid = el('div', 'grid');
+  const grid = el('div', 'grid recipe-grid');
+  const hint = el('p', 'reorder-hint', 'Rezept gedrückt halten und an die gewünschte Stelle ziehen.');
   const empty = category ? 'Hier kannst du dein erstes Rezept hinzufügen.' : 'Hier erscheinen deine Lieblingsrezepte.';
   function updateResults() {
     searchQuery = search.value;
-    recipeGrid(grid, recipes, searchQuery, empty, categoryId);
+    recipeGrid(grid, orderedRecipes(scope), searchQuery, empty, categoryId);
+    hint.hidden = grid.querySelectorAll('.card[data-recipe-id]').length < 2;
   }
   search.addEventListener('input', updateResults);
   updateResults();
-  app.append(search, grid);
+  app.append(search, hint, grid);
+  cancelReordering = enableReordering(grid, scope, updateResults);
   if (category) app.append(button('+  Rezept hinzufügen', 'action wide', () => pickImage(category.id)));
 }
 
@@ -436,7 +820,9 @@ function detail(recipe, source) {
   status.setAttribute('role', 'status');
   const star = button(favorite ? '♥' : '♡', 'icon', () => {
     const next = favorite ? data.favorites.filter(id => id !== recipe.id) : [...data.favorites, recipe.id];
-    if (save({ ...data, favorites: next })) {
+    const order = orderedRecipes('favoriten').map(item => item.id).filter(id => id !== recipe.id);
+    if (!favorite) order.unshift(recipe.id);
+    if (save({ ...data, favorites: next, recipeOrders: { ...data.recipeOrders, favoriten: order } })) {
       render();
       app.querySelector('[aria-pressed]').focus();
     } else {
@@ -486,7 +872,9 @@ function detail(recipe, source) {
     const recipes = data.recipes.filter(item => item.id !== recipe.id);
     const favorites = data.favorites.filter(id => id !== recipe.id);
     const deletedExamples = originalExample ? [...data.deletedExamples, recipe.id] : data.deletedExamples;
-    if (save({ ...data, recipes, favorites, deletedExamples })) {
+    const recipeOrders = Object.fromEntries(Object.entries(data.recipeOrders).map(([scope, order]) =>
+      [scope, Array.isArray(order) ? order.filter(id => id !== recipe.id) : []]));
+    if (save({ ...data, recipes, favorites, deletedExamples, recipeOrders })) {
       if (recipe.imageId) removeImage(recipe.imageId).catch(() => {});
       go(source);
     }
@@ -496,13 +884,15 @@ function detail(recipe, source) {
 }
 
 function render() {
+  cancelReordering?.();
+  cancelReordering = null;
   if (photoDialog.open) photoDialog.close();
   document.querySelector('#expanded-photo').removeAttribute('src');
   for (const url of activeUrls) URL.revokeObjectURL(url);
   activeUrls.clear();
   app.replaceChildren();
   const [page, id, from] = location.hash.slice(1).split('/');
-  const category = categories.find(item => item.id === id);
+  const category = allCategories().find(item => item.id === id);
   const recipe = page === 'rezept' && allRecipes().find(item => item.id === id);
   if (recipe) {
     detail(recipe, from === 'favoriten' ? from : 'kategorie/' + recipe.category);
