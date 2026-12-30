@@ -50,11 +50,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .field { width: 100%; padding: .7rem .8rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--surface); color: var(--ink); }
 .search { margin-bottom: .9rem; }
 .recipe-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.recipe-grid .card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-.recipe-grid .card.drag-source { opacity: .38; }
-.recipe-grid .card.drop-target { outline: 3px solid var(--gold-light); outline-offset: -3px; }
+.recipe-grid .card, .home-grid .card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.grid .card.drag-source { opacity: .38; }
+.grid .card.drop-target { outline: 3px solid var(--gold-light); outline-offset: -3px; }
 .drag-preview { position: fixed !important; z-index: 20; pointer-events: none; opacity: .9; margin: 0; box-shadow: 0 8px 24px #000b; border-color: var(--gold-light); }
-.reorder-hint { color: var(--muted); font-size: .82rem; margin: -.35rem 0 .75rem; }
 .custom-category { background: radial-gradient(ellipse at 50% 20%, #5a4025, #312419 70%); }
 .category-symbol { position: absolute; inset: .65rem 0 auto; color: var(--gold); font-size: clamp(2.4rem, 11vw, 4.5rem); line-height: 1; z-index: -1; opacity: .85; }
 .home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -351,7 +350,7 @@ picker.addEventListener('change', async () => {
 let searchCategory = '';
 let searchQuery = '';
 let loadError = false;
-let data = { recipes: [], favorites: [], deletedExamples: [], customCategories: [], recipeOrders: {} };
+let data = { recipes: [], favorites: [], deletedExamples: [], customCategories: [], recipeOrders: {}, categoryOrder: [] };
 
 try {
   const saved = localStorage.getItem(key);
@@ -362,6 +361,7 @@ try {
       ...parsed,
       deletedExamples: Array.isArray(parsed.deletedExamples) ? parsed.deletedExamples : [],
       customCategories: Array.isArray(parsed.customCategories) ? parsed.customCategories : [],
+      categoryOrder: Array.isArray(parsed.categoryOrder) ? parsed.categoryOrder : [],
       recipeOrders: parsed.recipeOrders && typeof parsed.recipeOrders === 'object' && !Array.isArray(parsed.recipeOrders) ? parsed.recipeOrders : {}
     };
   }
@@ -431,7 +431,26 @@ function allRecipes() {
 }
 
 function allCategories() {
-  return [...categories, ...data.customCategories];
+  const available = new Map([...categories, ...data.customCategories].map(category => [category.id, category]));
+  const ordered = [];
+  for (const id of data.categoryOrder) {
+    if (available.has(id)) { ordered.push(available.get(id)); available.delete(id); }
+  }
+  return [...ordered, ...available.values()];
+}
+
+function moveCategory(sourceId, targetId) {
+  const order = allCategories().map(category => category.id);
+  const from = order.indexOf(sourceId);
+  const to = order.indexOf(targetId);
+  if (from < 0 || to < 0 || from === to) return false;
+  order.splice(from, 1);
+  order.splice(to, 0, sourceId);
+  if (!save({ ...data, categoryOrder: order })) {
+    uploadError('Die Reihenfolge der Kategorien konnte nicht gespeichert werden.');
+    return false;
+  }
+  return true;
 }
 
 // Bestehende Installationen behalten zunächst ihre bisherige Reihenfolge.
@@ -569,12 +588,14 @@ function home() {
   const hero = el('header', 'hero');
   const mark = el('div', 'mark', '♨');
   mark.setAttribute('aria-hidden', 'true');
-  const title = el('h1', '', 'Onkel Bobs');
+  const title = el('h1', '', 'Onkel Bob’s');
   title.append(el('br'), document.createTextNode('Kochbuch'));
   hero.append(mark, title);
   const grid = el('div', 'grid home-grid');
   for (const category of allCategories()) {
     const tile = card(category.title, category.imageId ? null : category.crop, () => go('kategorie/' + category.id));
+    tile.dataset.sortId = category.id;
+    tile.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight');
     if (category.imageId) {
       const thumb = el('img', 'category-thumb');
       thumb.alt = '';
@@ -593,6 +614,14 @@ function home() {
   actions.append(button('+ Kategorie hinzufügen', 'action', addCategory),
     button('♡ Favoriten', 'action', () => go('favoriten')));
   app.append(hero, grid, actions);
+  // Die bestehenden Kacheln nur umordnen; Bilder und Scrollposition bleiben dabei erhalten.
+  cancelReordering = enableReordering(grid, moveCategory, () => {
+    const tiles = new Map([...grid.querySelectorAll('.card[data-sort-id]')].map(tile => [tile.dataset.sortId, tile]));
+    for (const category of allCategories()) {
+      const tile = tiles.get(category.id);
+      if (tile) grid.append(tile);
+    }
+  });
 }
 
 function recipeGrid(grid, recipes, query, empty, categoryId) {
@@ -611,6 +640,7 @@ function recipeGrid(grid, recipes, query, empty, categoryId) {
     // Eigene Rezeptgrafiken werden nur in der Vorschau beschnitten.
     const tile = card(title, recipe.imageId ? null : crop, openRecipe);
     tile.dataset.recipeId = recipe.id;
+    tile.dataset.sortId = recipe.id;
     tile.setAttribute('aria-label', title);
     tile.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight');
     if (recipe.imageId) {
@@ -628,12 +658,12 @@ function recipeGrid(grid, recipes, query, empty, categoryId) {
 }
 
 // Aktivierung erst nach langem Drücken: normales Antippen und Scrollen bleiben möglich.
-function enableReordering(grid, scope, refresh) {
+function enableReordering(grid, moveItem, refresh) {
   let drag = null;
   let suppressClickUntil = 0;
   let frame = 0;
   const tileAt = (x, y) => {
-    const hit = document.elementFromPoint(x, y)?.closest('.card[data-recipe-id]');
+    const hit = document.elementFromPoint(x, y)?.closest('.card[data-sort-id]');
     return hit && grid.contains(hit) ? hit : null;
   };
   function updateTarget() {
@@ -659,7 +689,7 @@ function enableReordering(grid, scope, refresh) {
     frame = requestAnimationFrame(autoScroll);
   }
   function begin(tile, x, y, touchId = null) {
-    if (drag || grid.querySelectorAll('.card[data-recipe-id]').length < 2) return;
+    if (drag || grid.querySelectorAll('.card[data-sort-id]').length < 2) return;
     const rect = tile.getBoundingClientRect();
     drag = { tile, x, y, startX: x, startY: y, touchId, active: false, target: null,
       offsetX: x - rect.left, offsetY: y - rect.top };
@@ -705,11 +735,11 @@ function enableReordering(grid, scope, refresh) {
     state.target?.classList.remove('drop-target');
     if (state.active) {
       suppressClickUntil = Date.now() + 450;
-      if (drop && state.target && grid.isConnected && moveRecipe(scope, state.tile.dataset.recipeId, state.target.dataset.recipeId)) refresh();
+      if (drop && state.target && grid.isConnected && moveItem(state.tile.dataset.sortId, state.target.dataset.sortId)) refresh();
     }
     return state.active;
   }
-  grid.addEventListener('contextmenu', event => { if (event.target.closest('.card[data-recipe-id]')) event.preventDefault(); });
+  grid.addEventListener('contextmenu', event => { if (event.target.closest('.card[data-sort-id]')) event.preventDefault(); });
   grid.addEventListener('dragstart', event => event.preventDefault());
   grid.addEventListener('click', event => {
     if (drag?.active || Date.now() < suppressClickUntil) {
@@ -718,7 +748,7 @@ function enableReordering(grid, scope, refresh) {
   }, true);
   grid.addEventListener('touchstart', event => {
     if (event.touches.length !== 1) { finish(false); return; }
-    const tile = event.target.closest('.card[data-recipe-id]');
+    const tile = event.target.closest('.card[data-sort-id]');
     if (!tile) return;
     const touch = event.changedTouches[0];
     begin(tile, touch.clientX, touch.clientY, touch.identifier);
@@ -736,7 +766,7 @@ function enableReordering(grid, scope, refresh) {
   grid.addEventListener('touchcancel', () => finish(false));
   grid.addEventListener('pointerdown', event => {
     if (event.pointerType === 'touch' || event.button !== 0) return;
-    const tile = event.target.closest('.card[data-recipe-id]');
+    const tile = event.target.closest('.card[data-sort-id]');
     if (!tile) return;
     begin(tile, event.clientX, event.clientY);
     try { tile.setPointerCapture(event.pointerId); } catch {}
@@ -752,17 +782,17 @@ function enableReordering(grid, scope, refresh) {
   grid.addEventListener('pointercancel', event => { if (event.pointerType !== 'touch') finish(false); });
   grid.addEventListener('keydown', event => {
     if (!event.altKey || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
-    const tile = event.target.closest('.card[data-recipe-id]');
-    const tiles = [...grid.querySelectorAll('.card[data-recipe-id]')];
+    const tile = event.target.closest('.card[data-sort-id]');
+    const tiles = [...grid.querySelectorAll('.card[data-sort-id]')];
     const index = tiles.indexOf(tile);
     const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2 }[event.key];
     const target = tiles[index + offset];
     if (index < 0 || !target) return;
     event.preventDefault();
-    const id = tile.dataset.recipeId;
-    if (moveRecipe(scope, id, target.dataset.recipeId)) {
+    const id = tile.dataset.sortId;
+    if (moveItem(id, target.dataset.sortId)) {
       refresh();
-      [...grid.querySelectorAll('.card[data-recipe-id]')].find(card => card.dataset.recipeId === id)?.focus();
+      [...grid.querySelectorAll('.card[data-sort-id]')].find(card => card.dataset.sortId === id)?.focus();
     }
   });
   return () => finish(false);
@@ -790,17 +820,15 @@ function collection(category) {
   search.setAttribute('aria-label', 'Rezept suchen');
   search.value = searchQuery;
   const grid = el('div', 'grid recipe-grid');
-  const hint = el('p', 'reorder-hint', 'Rezept gedrückt halten und an die gewünschte Stelle ziehen.');
   const empty = category ? 'Hier kannst du dein erstes Rezept hinzufügen.' : 'Hier erscheinen deine Lieblingsrezepte.';
   function updateResults() {
     searchQuery = search.value;
     recipeGrid(grid, orderedRecipes(scope), searchQuery, empty, categoryId);
-    hint.hidden = grid.querySelectorAll('.card[data-recipe-id]').length < 2;
   }
   search.addEventListener('input', updateResults);
   updateResults();
-  app.append(search, hint, grid);
-  cancelReordering = enableReordering(grid, scope, updateResults);
+  app.append(search, grid);
+  cancelReordering = enableReordering(grid, (sourceId, targetId) => moveRecipe(scope, sourceId, targetId), updateResults);
   if (category) app.append(button('+  Rezept hinzufügen', 'action wide', () => pickImage(category.id)));
 }
 
