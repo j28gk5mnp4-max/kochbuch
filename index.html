@@ -44,6 +44,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .card::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(transparent 27%, #120d08aa 62%, #140f0bf7 95%); }
 .card-name { padding: .6rem .4rem .8rem; font-size: clamp(1.15rem, 4.8vw, 1.85rem); line-height: 1.04; text-wrap: balance; text-shadow: 0 1px 5px #000; overflow-wrap: anywhere; }
 .toolbar { display: grid; grid-template-columns: 2.9rem minmax(0, 1fr) 2.9rem; align-items: center; gap: .35rem; margin-bottom: 1rem; }
+.toolbar.has-share { grid-template-columns: 2.9rem minmax(0, 1fr) auto; }
+.toolbar-actions { display: flex; align-items: center; gap: .1rem; }
+.share-icon svg { width: 1.6rem; height: 1.6rem; display: block; margin: auto; }
+#share-dialog .action, #backup-dialog .action { width: 100%; }
+#share-dialog .actions, #backup-dialog .actions { display: grid; }
+.action[hidden] { display: none !important; }
+.action:disabled, .icon:disabled { opacity: .5; cursor: default; }
 .toolbar h1 { font-size: clamp(1.45rem, 6.4vw, 2.7rem); line-height: 1.05; text-align: center; overflow-wrap: anywhere; }
 .icon { width: 2.85rem; height: 2.85rem; border: 1px solid transparent; background: transparent; color: var(--gold); font-size: 1.8rem; border-radius: .65rem; line-height: 1; }
 .icon:hover { border-color: var(--border); }
@@ -174,6 +181,28 @@ a { color: var(--gold-light); }
   </form>
 </dialog>
 
+<input type="file" id="backup-file" accept=".json,application/json" hidden>
+<dialog id="backup-dialog" aria-labelledby="backup-heading">
+  <h2 id="backup-heading">Datensicherung</h2>
+  <p>Sichere deine Rezepte, Bilder, Kategorien, Favoriten und Sortierungen in einer Datei.</p>
+  <div class="actions">
+    <button class="action" type="button" id="backup-export">Sicherung erstellen</button>
+    <button class="action" type="button" id="backup-download" hidden>Sicherung herunterladen</button>
+    <button class="action" type="button" id="backup-share" hidden>Sicherung teilen / in Dateien sichern</button>
+    <button class="action" type="button" id="backup-import">Sicherung wiederherstellen</button>
+    <button class="action" type="button" id="backup-close">Schließen</button>
+  </div>
+  <p id="backup-status" class="message" role="status"></p>
+</dialog>
+<dialog id="share-dialog" aria-labelledby="share-heading">
+  <h2 id="share-heading">Rezept weitergeben</h2>
+  <div class="actions">
+    <button class="action" type="button" id="recipe-download" disabled>Rezept herunterladen</button>
+    <button class="action" type="button" id="recipe-share" disabled>Rezept teilen</button>
+    <form method="dialog"><button class="action" type="submit">Schließen</button></form>
+  </div>
+  <p id="share-status" class="message" role="status"></p>
+</dialog>
 <dialog id="photo-dialog" class="expanded" aria-label="Rezeptgrafik">
   <form method="dialog"><button class="action" type="submit">Schließen</button></form>
   <img id="expanded-photo" alt="Rezeptgrafik">
@@ -710,7 +739,7 @@ function home() {
   const actions = el('div', 'home-actions');
   actions.append(button('+ Kategorie hinzufügen', 'action', addCategory),
     button('♡ Favoriten', 'action', () => go('favoriten')));
-  app.append(hero, grid, actions);
+  app.append(hero, grid, actions, button('Datensicherung', 'action wide', openBackup));
   // Die bestehenden Kacheln nur umordnen; Bilder und Scrollposition bleiben dabei erhalten.
   cancelReordering = enableReordering(grid, moveCategory, () => {
     const tiles = new Map([...grid.querySelectorAll('.card[data-sort-id]')].map(tile => [tile.dataset.sortId, tile]));
@@ -956,7 +985,14 @@ function detail(recipe, source) {
   });
   star.setAttribute('aria-label', 'Favorit');
   star.setAttribute('aria-pressed', String(favorite));
-  bar.append(star);
+  bar.classList.add('has-share');
+  const rightActions = el('div', 'toolbar-actions');
+  const share = button('', 'icon share-icon', () => openRecipeShare(recipe));
+  share.setAttribute('aria-label', 'Rezept herunterladen oder teilen');
+  share.title = 'Rezept herunterladen oder teilen';
+  share.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m-4 4 4-4 4 4M7 10H5v11h14V10h-2"/></svg>';
+  rightActions.append(star, share);
+  bar.append(rightActions);
   app.append(bar, status);
 
   const originalExample = examples.find(item => item.id === recipe.id);
@@ -1030,6 +1066,194 @@ function render() {
   }
   window.scrollTo(0, 0);
 }
+
+// Datensicherung: Metadaten UND Originalbilder sichern, nicht nur Vorschaubilder.
+const backupDialog = document.querySelector('#backup-dialog');
+const backupPicker = document.querySelector('#backup-file');
+const backupStatus = document.querySelector('#backup-status');
+const backupExport = document.querySelector('#backup-export');
+const backupDownload = document.querySelector('#backup-download');
+const backupShare = document.querySelector('#backup-share');
+const backupImport = document.querySelector('#backup-import');
+const backupClose = document.querySelector('#backup-close');
+let backupBusy = false, backupPrepared = null;
+function safeName(name) {
+  return String(name).replace(/[\\/:*?"<>|\x00-\x1f]/g, '-').trim().slice(0, 100) || 'Rezept';
+}
+function downloadFile(file) {
+  const url = URL.createObjectURL(file);
+  const a = el('a'); a.href = url; a.download = file.name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+function canShareFile(file) {
+  try { return !!navigator.share && !!navigator.canShare && navigator.canShare({files:[file]}); }
+  catch { return false; }
+}
+async function shareFile(file, status) {
+  if (!canShareFile(file)) { status.textContent = 'Direktes Teilen ist hier nicht verfügbar. Bitte lade die Datei herunter.'; return; }
+  try { await navigator.share({files:[file]}); }
+  catch (error) { if (error?.name !== 'AbortError') status.textContent = 'Teilen nicht möglich. Bitte lade die Datei herunter.'; }
+}
+function imageToDataURL(blob) {
+  return new Promise((resolve,reject) => {
+    const reader = new FileReader(); reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('Ein Bild konnte nicht gelesen werden.'));
+    reader.readAsDataURL(blob);
+  });
+}
+function referencedImages(state) {
+  return [...new Set([...state.recipes, ...state.customCategories].map(item => item.imageId).filter(Boolean))];
+}
+function setBackupBusy(busy) {
+  backupBusy = busy;
+  [backupExport,backupDownload,backupShare,backupImport,backupClose].forEach(b => b.disabled = busy);
+}
+function clearBackupFile() { backupPrepared = null; backupDownload.hidden = true; backupShare.hidden = true; }
+function openBackup() { clearBackupFile(); backupStatus.textContent = ''; backupDialog.showModal(); }
+backupClose.onclick = () => backupDialog.close();
+backupDialog.addEventListener('cancel', e => { if (backupBusy) e.preventDefault(); });
+backupDialog.addEventListener('close', clearBackupFile);
+backupExport.onclick = async () => {
+  if (backupBusy) return;
+  setBackupBusy(true); clearBackupFile(); backupStatus.textContent = 'Sicherung wird erstellt …';
+  try {
+    if (loadError) throw new Error('Die gespeicherten Daten konnten nicht gelesen werden.');
+    const state = JSON.parse(JSON.stringify(data));
+    const images = [];
+    for (const id of referencedImages(state)) {
+      const blob = await getImage(id);
+      if (!(blob instanceof Blob)) throw new Error('Ein gespeichertes Bild fehlt. Die Sicherung wurde nicht erstellt.');
+      images.push({id, data: await imageToDataURL(blob)});
+    }
+    const date = new Date();
+    const stamp = [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
+    backupPrepared = new File([JSON.stringify({format:'onkel-bobs-kochbuch', version:1, createdAt:date.toISOString(), state, images})], 'Onkel-Bobs-Kochbuch-'+stamp+'.json', {type:'application/json'});
+    backupDownload.hidden = false; backupShare.hidden = !canShareFile(backupPrepared);
+    backupStatus.textContent = 'Sicherung bereit. Speichere die Datei an einem sicheren Ort, z. B. in der Dateien-App.';
+  } catch(e) { backupStatus.textContent = e.message || 'Die Sicherung konnte nicht erstellt werden.'; }
+  finally { setBackupBusy(false); }
+};
+backupDownload.onclick = () => { if (backupPrepared) downloadFile(backupPrepared); };
+backupShare.onclick = () => { if (backupPrepared) shareFile(backupPrepared, backupStatus); };
+backupImport.onclick = () => { backupPicker.value = ''; backupPicker.click(); };
+function validateBackup(payload) {
+  const fail = () => { throw new Error('Die Datei ist keine gültige Kochbuch-Sicherung oder enthält beschädigte Daten.'); };
+  const obj = x => x && typeof x === 'object' && !Array.isArray(x);
+  const id = x => typeof x === 'string' && /^[a-zA-Z0-9_-]+$/.test(x) && !['__proto__','constructor','prototype'].includes(x);
+  const strings = x => Array.isArray(x) && x.every(y => typeof y === 'string');
+  const ids = x => Array.isArray(x) && x.every(id) && new Set(x).size === x.length;
+  const title = x => typeof x === 'string' && !!x.trim();
+  const crop = x => Array.isArray(x) && x.length === 4 && x.every(Number.isFinite) && x[0]>=0 && x[1]>=0 && x[2]>0 && x[3]>0;
+  if (!obj(payload) || payload.format !== 'onkel-bobs-kochbuch' || payload.version !== 1 || !obj(payload.state) || !Array.isArray(payload.images)) fail();
+  const st = payload.state;
+  if (!Array.isArray(st.recipes) || !Array.isArray(st.customCategories) || !ids(st.favorites) || !ids(st.deletedExamples) || !ids(st.categoryOrder) || !obj(st.recipeOrders)) fail();
+  const categoryIds = new Set(categories.map(c=>c.id));
+  const recipeIds = new Set();
+  for (const c of st.customCategories) {
+    if (!obj(c) || !id(c.id) || c.id === 'favoriten' || categoryIds.has(c.id) || !title(c.title) || (c.imageId != null && !id(c.imageId)) || (c.crop != null && !crop(c.crop))) fail();
+    categoryIds.add(c.id);
+  }
+  for (const r of st.recipes) {
+    if (!obj(r) || !id(r.id) || recipeIds.has(r.id) || !title(r.title) || !categoryIds.has(r.category) || (r.imageId != null && !id(r.imageId)) || (r.crop != null && !crop(r.crop)) || (r.steps != null && !strings(r.steps)) || (r.ingredients != null && !strings(r.ingredients))) fail();
+    recipeIds.add(r.id);
+  }
+  for (const [k,v] of Object.entries(st.recipeOrders)) if (!id(k) || !ids(v)) fail();
+  const refs = new Set(referencedImages(st)); const images = new Map();
+  for (const image of payload.images) {
+    if (!obj(image) || !id(image.id) || !refs.has(image.id) || images.has(image.id) || typeof image.data !== 'string' || !/^data:image\/(?!svg\+xml)[a-z0-9.+-]+;base64,[A-Za-z0-9+/]+={0,2}$/i.test(image.data)) fail();
+    images.set(image.id,image.data);
+  }
+  if (images.size !== refs.size) fail();
+  return {state:st, images};
+}
+async function restoreBackup(payload) {
+  const {state, images} = validateBackup(payload);
+  backupStatus.textContent = 'Sicherung wird geprüft …';
+  const blobs = new Map();
+  for (const [id, value] of images) {
+    const comma = value.indexOf(',');
+    const raw = atob(value.slice(comma+1)); const bytes = new Uint8Array(raw.length);
+    for (let i=0;i<raw.length;i++) bytes[i] = raw.charCodeAt(i);
+    const blob = new Blob([bytes], {type:value.slice(5,comma-7)});
+    await validateImage(blob); blobs.set(id, blob);
+  }
+  if (!confirm('Diese Sicherung enthält '+state.recipes.length+' gespeicherte Rezepte und '+state.customCategories.length+' eigene Kategorien.\n\nBeim Wiederherstellen wird dein aktueller Kochbuch-Stand vollständig ersetzt. Nur fortfahren, wenn du das möchtest.')) { backupStatus.textContent = 'Wiederherstellung abgebrochen. Deine Daten bleiben unverändert.'; return; }
+  backupStatus.textContent = 'Sicherung wird wiederhergestellt …';
+  const previous = referencedImages(data), staged = [], mapping = new Map();
+  try {
+    // Neue IDs verhindern, dass vorhandene Bilder vor dem erfolgreichen Speichern überschrieben werden.
+    for (const [id,blob] of blobs) {
+      const newId = 'import-'+Date.now()+'-'+Math.random().toString(36).slice(2);
+      await storeImage(newId,blob); staged.push(newId); mapping.set(id,newId);
+    }
+    const remap = list => list.map(item => item.imageId ? {...item,imageId:mapping.get(item.imageId)} : item);
+    const next = {...state, recipes:remap(state.recipes), customCategories:remap(state.customCategories)};
+    // Auch nach einem Lesefehler kann eine intakte Sicherung bewusst wiederhergestellt werden.
+    localStorage.setItem(key,JSON.stringify(next)); data = next; loadError = false;
+  } catch(e) {
+    for (const id of staged) await removeImage(id).catch(()=>{});
+    throw new Error(e?.name === 'QuotaExceededError' ? 'Nicht genug Speicherplatz. Dein bisheriger Stand wurde nicht ersetzt.' : 'Wiederherstellung fehlgeschlagen. Dein bisheriger Stand wurde nicht ersetzt.');
+  }
+  for (const id of previous) await removeImage(id).catch(()=>{});
+  clearBackupFile(); searchCategory=''; searchQuery=''; render();
+  backupStatus.textContent = 'Sicherung erfolgreich wiederhergestellt.';
+}
+backupPicker.onchange = async () => {
+  const file=backupPicker.files[0]; if (!file || backupBusy) return;
+  setBackupBusy(true);
+  try { await restoreBackup(JSON.parse(await file.text())); }
+  catch(e) { backupStatus.textContent = e instanceof SyntaxError ? 'Diese Datei ist keine gültige JSON-Sicherung.' : e.message || 'Die Sicherung konnte nicht gelesen werden.'; }
+  finally { setBackupBusy(false); }
+};
+
+// Rezeptweitergabe: Originaldatei verwenden, nicht das beschnittene Vorschaubild.
+const shareDialog = document.querySelector('#share-dialog');
+const shareStatus = document.querySelector('#share-status');
+const recipeDownload = document.querySelector('#recipe-download');
+const recipeShare = document.querySelector('#recipe-share');
+let sharePrepared = null, shareSession = 0;
+function fileExtension(mime) {
+  return ({'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','image/avif':'avif','image/heic':'heic','image/heif':'heif','image/bmp':'bmp','image/tiff':'tiff','image/x-icon':'ico'})[mime] || (mime.split('/')[1]||'img').replace(/[^a-z0-9]/gi,'');
+}
+function loadArtwork(src) { return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=reject;img.src=src;}); }
+async function textRecipeImage(recipe) {
+  const width=1000, margin=64, canvas=document.createElement('canvas');
+  canvas.width=width; const ctx=canvas.getContext('2d');
+  const lines=[]; let y=margin;
+  function write(text,font,step,color,indent=0) {
+    ctx.font=font; let line='';
+    for (const word of String(text).split(/\s+/)) {
+      const next=line?line+' '+word:word;
+      if (line && ctx.measureText(next).width>width-2*margin-indent) { lines.push({text:line,x:margin+indent,y,font,color}); y+=step; line=word; } else line=next;
+    }
+    if (line) { lines.push({text:line,x:margin+indent,y,font,color}); y+=step; }
+  }
+  write(recipe.title,'bold 52px Georgia',65,'#59391f'); y+=24;
+  let photo=null, photoY=y, photoHeight=0;
+  if (recipe.crop) { photo=await loadArtwork(photoSheet); photoHeight=Math.min(440,Math.round((width-2*margin)*recipe.crop[3]/recipe.crop[2])); y+=photoHeight+44; }
+  if (recipe.ingredients?.length) { write('Zutaten','bold 38px Georgia',55,'#59391f'); for(const item of recipe.ingredients) write('• '+item,'32px system-ui',44,'#281d12'); y+=18; }
+  if (recipe.steps?.length) { write('Zubereitung','bold 38px Georgia',55,'#59391f'); recipe.steps.forEach((item,i)=>{write((i+1)+'. '+item,'32px system-ui',44,'#281d12');y+=10;}); }
+  canvas.height=y+margin/2; ctx.fillStyle='#f3e5c7';ctx.fillRect(0,0,width,canvas.height);ctx.textBaseline='top';
+  if(photo) ctx.drawImage(photo,...recipe.crop,margin,photoY,width-2*margin,photoHeight);
+  for (const line of lines) {ctx.font=line.font;ctx.fillStyle=line.color;ctx.fillText(line.text,line.x,line.y);}
+  return new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('Rezeptgrafik konnte nicht erstellt werden.')),'image/png'));
+}
+async function openRecipeShare(recipe) {
+  const session=++shareSession; sharePrepared=null; recipeDownload.disabled=true; recipeShare.disabled=true;
+  shareStatus.textContent='Rezept wird vorbereitet …'; shareDialog.showModal();
+  try {
+    const blob = recipe.imageId ? await getImage(recipe.imageId) : fullSushi(recipe) ? await (await fetch(sushiGraphic)).blob() : await textRecipeImage(recipe);
+    if (!(blob instanceof Blob)) throw new Error('Das Rezeptbild fehlt.');
+    if (session!==shareSession || !shareDialog.open) return;
+    sharePrepared = new File([blob],safeName(recipe.title)+'.'+fileExtension(blob.type),{type:blob.type});
+    recipeDownload.disabled=false; recipeShare.disabled=!canShareFile(sharePrepared);
+    shareStatus.textContent=recipeShare.disabled?'Direktes Teilen ist in diesem Browser nicht verfügbar. Du kannst das Rezept herunterladen.':'';
+  } catch(e) { if(session===shareSession) shareStatus.textContent=e.message||'Das Rezept konnte nicht vorbereitet werden.'; }
+}
+recipeDownload.onclick = () => { if(sharePrepared) downloadFile(sharePrepared); };
+recipeShare.onclick = () => { if(sharePrepared) shareFile(sharePrepared,shareStatus); };
+shareDialog.addEventListener('close',()=>{shareSession++;sharePrepared=null;});
 
 window.addEventListener('hashchange', render);
 render();
